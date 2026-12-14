@@ -127,9 +127,18 @@ jobs:
             if (jsonMatch) {
               try {
                 const data = JSON.parse(jsonMatch[0]);
-                const url = data.deployment?.productionUrl || data.deployment?.url;
-                if (url) { console.log(url); process.exit(0); }
+                if (data.deployment?.productionUrl) {
+                  console.log(data.deployment.productionUrl);
+                  process.exit(0);
+                }
               } catch {}
+            }
+            if (fs.existsSync('.vercel/project.json')) {
+              const proj = JSON.parse(fs.readFileSync('.vercel/project.json', 'utf8'));
+              if (proj.projectName) {
+                console.log('https://' + proj.projectName + '.vercel.app');
+                process.exit(0);
+              }
             }
             const urls = text.match(/https:\/\/[a-zA-Z0-9.-]+\.vercel\.app/g) || [];
             if (urls.length) console.log(urls[urls.length - 1]);
@@ -139,7 +148,7 @@ jobs:
             exit 1
           fi
           echo "url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
-          echo "Deployed to: ${DEPLOY_URL}"
+          echo "Deployed to production URL: ${DEPLOY_URL}"
 
       - name: Post-deployment Health Check
         env:
