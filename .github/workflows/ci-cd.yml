@@ -55,7 +55,7 @@ jobs:
       - name: Package deployable artifact (zip)
         run: |
           mkdir -p release-bundle
-          cp -r dist api src package.json package-lock.json vercel.json release-bundle/
+          cp -r dist src package.json package-lock.json tsconfig.json vercel.json release-bundle/
           cd release-bundle && zip -r ../api-dist.zip .
 
       - name: Upload deployable artifact
@@ -104,7 +104,7 @@ jobs:
           node-version: 22
 
       - name: Install Vercel CLI
-        run: npm install -g vercel@41
+        run: npm install -g vercel@69
 
       - name: Pull Vercel environment configuration
         working-directory: deploy-workdir
@@ -118,7 +118,26 @@ jobs:
         id: vercel_deploy
         working-directory: deploy-workdir
         run: |
-          DEPLOY_URL=$(vercel deploy --prebuilt --prod --yes | tail -n 1 | tr -d '\r')
+          RAW_OUTPUT=$(vercel deploy --prebuilt --prod --yes)
+          echo "$RAW_OUTPUT"
+          DEPLOY_URL=$(echo "$RAW_OUTPUT" | node -e "
+            const fs = require('fs');
+            const text = fs.readFileSync(0, 'utf8');
+            const jsonMatch = text.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              try {
+                const data = JSON.parse(jsonMatch[0]);
+                const url = data.deployment?.productionUrl || data.deployment?.url;
+                if (url) { console.log(url); process.exit(0); }
+              } catch {}
+            }
+            const urls = text.match(/https:\/\/[a-zA-Z0-9.-]+\.vercel\.app/g) || [];
+            if (urls.length) console.log(urls[urls.length - 1]);
+          ")
+          if [ -z "$DEPLOY_URL" ]; then
+            echo "::error::Failed to extract deployment URL from Vercel output."
+            exit 1
+          fi
           echo "url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
           echo "Deployed to: ${DEPLOY_URL}"
 

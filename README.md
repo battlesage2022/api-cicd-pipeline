@@ -2,6 +2,10 @@
 
 A production-ready **Task Manager REST API** built with **Node.js, Express, and TypeScript**, featuring an automated **Continuous Integration and Continuous Deployment (CI/CD)** pipeline using **GitHub Actions** and **Vercel**.
 
+- **Live Production API:** https://api-cicd-pipeline.vercel.app
+- **Live Health Check:** https://api-cicd-pipeline.vercel.app/api/health
+- **Live Tasks Endpoint:** https://api-cicd-pipeline.vercel.app/api/tasks
+
 ---
 
 ## 1. Chosen Tools & Stack
@@ -22,8 +26,6 @@ api-cicd-pipeline/
 ├── .github/
 │   └── workflows/
 │       └── ci-cd.yml            # Automated CI/CD pipeline definition
-├── api/
-│   └── index.ts                 # Vercel serverless entrypoint
 ├── src/
 │   ├── config/
 │   │   └── env.ts               # Centralized environment variable loading
