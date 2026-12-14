@@ -1,0 +1,157 @@
+name: API CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Reason for manual pipeline run'
+        required: false
+        default: 'Manual verification run'
+
+permissions:
+  contents: read
+
+jobs:
+  # ============================================================================
+  # PHASE 2: CONTINUOUS INTEGRATION (CI)
+  # Automatically build, test, and package a deployable artifact on every change
+  # ============================================================================
+  ci:
+    name: CI - Build, Test & Package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check TypeScript
+        run: npm run typecheck
+
+      - name: Build API
+        run: npm run build
+
+      - name: Run Unit Tests
+        run: npm run test:unit
+
+      - name: Run Integration Tests
+        run: npm run test:integration
+
+      - name: Package deployable artifact (zip)
+        run: |
+          mkdir -p release-bundle
+          cp -r dist api src package.json package-lock.json vercel.json release-bundle/
+          cd release-bundle && zip -r ../api-dist.zip .
+
+      - name: Upload deployable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-dist
+          path: api-dist.zip
+          retention-days: 7
+
+  # ============================================================================
+  # PHASE 3: CONTINUOUS DEPLOYMENT (CD)
+  # Gate: Only deploy from `main` after CI (build + unit/integration tests) passes
+  # ============================================================================
+  deploy:
+    name: CD - Deploy to Vercel & Health Check
+    needs: ci
+    runs-on: ubuntu-latest
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+    steps:
+      - name: Verify required Vercel secrets
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::Missing required GitHub Secrets: VERCEL_TOKEN, VERCEL_ORG_ID, and VERCEL_PROJECT_ID must be configured."
+            exit 1
+          fi
+
+      - name: Download verified build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: api-dist
+
+      - name: Extract artifact
+        run: unzip -o api-dist.zip -d deploy-workdir
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Vercel CLI
+        run: npm install -g vercel@41
+
+      - name: Pull Vercel environment configuration
+        working-directory: deploy-workdir
+        run: vercel pull --yes --environment=production
+
+      - name: Build Vercel production output
+        working-directory: deploy-workdir
+        run: vercel build --prod
+
+      - name: Deploy prebuilt artifact to Vercel production
+        id: vercel_deploy
+        working-directory: deploy-workdir
+        run: |
+          DEPLOY_URL=$(vercel deploy --prebuilt --prod --yes | tail -n 1 | tr -d '\r')
+          echo "url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+          echo "Deployed to: ${DEPLOY_URL}"
+
+      - name: Post-deployment Health Check
+        env:
+          DEPLOY_URL: ${{ steps.vercel_deploy.outputs.url }}
+          BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          HEALTH_URL="${DEPLOY_URL}/api/health"
+          echo "Verifying live API health at ${HEALTH_URL}..."
+
+          for attempt in 1 2 3 4 5; do
+            if [ -n "$BYPASS_SECRET" ]; then
+              RESPONSE=$(curl -sS -w "\n%{http_code}" \
+                -H "x-vercel-protection-bypass: ${BYPASS_SECRET}" \
+                "${HEALTH_URL}" || true)
+            else
+              RESPONSE=$(curl -sS -w "\n%{http_code}" "${HEALTH_URL}" || true)
+            fi
+
+            HTTP_CODE=$(echo "$RESPONSE" | tail -n 1)
+            BODY=$(echo "$RESPONSE" | sed '$d')
+
+            echo "Attempt ${attempt}: HTTP ${HTTP_CODE} - ${BODY}"
+
+            if [ "$HTTP_CODE" = "200" ] && echo "$BODY" | grep -q '"status":"ok"'; then
+              echo "Health check passed!"
+              exit 0
+            fi
+
+            echo "Waiting 5 seconds before retry..."
+            sleep 5
+          done
+
+          echo "::error::Health check failed after 5 attempts at ${HEALTH_URL}"
+          exit 1
