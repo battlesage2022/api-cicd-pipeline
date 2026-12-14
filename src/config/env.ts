@@ -20,5 +20,5 @@ export const env: EnvConfig = {
   PORT: parsePort(process.env.PORT, 3000),
   NODE_ENV: process.env.NODE_ENV || 'development',
   API_NAME: process.env.API_NAME || 'Task Manager API',
-  APP_VERSION: process.env.APP_VERSION || '1.0.0',
+  APP_VERSION: process.env.APP_VERSION || '1.0.1',
 };

@@ -1,6 +1,6 @@
 {
   "name": "api-cicd-pipeline",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Task Manager REST API with automated GitHub Actions CI/CD pipeline deploying to Vercel",
   "main": "dist/server.js",
   "scripts": {
